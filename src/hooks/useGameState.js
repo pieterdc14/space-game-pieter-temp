@@ -82,6 +82,22 @@ export function useGameState() {
     dispatch({ type: 'DISMISS_ALERT' });
   }, []);
 
+  const purchaseShip = useCallback((defKey) => {
+    dispatch({ type: 'PURCHASE_SHIP', payload: { defKey } });
+  }, []);
+
+  const assignCrew = useCallback((shipId, crewIds) => {
+    dispatch({ type: 'ASSIGN_CREW', payload: { shipId, crewIds } });
+  }, []);
+
+  const hireCrew = useCallback((amount) => {
+    dispatch({ type: 'HIRE_CREW', payload: { amount } });
+  }, []);
+
+  const startMission = useCallback((factionKey, missionKey, shipId = null) => {
+    dispatch({ type: 'START_MISSION', payload: { factionKey, missionKey, shipId } });
+  }, []);
+
   const resetGame = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
     dispatch({ type: 'RESET', payload: { initialState } });
@@ -95,6 +111,10 @@ export function useGameState() {
       sellResource,
       purchaseUpgrade,
       dockShip,
+      purchaseShip,
+      assignCrew,
+      hireCrew,
+      startMission,
       resolveEncounter,
       scoutTradeRoute,
       dismissAlert,

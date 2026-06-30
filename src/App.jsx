@@ -7,6 +7,10 @@ import EventModal from './components/events/EventModal';
 import EventLog from './components/events/EventLog';
 import InventoryView from './components/inventory/InventoryView';
 import ScoutTradeRouteButton from './components/actions/ScoutTradeRouteButton';
+import ShipLedgerView from './components/ships/ShipLedgerView';
+import CrewPanel from './components/crew/CrewPanel';
+import FactionMissionsView from './components/missions/FactionMissionsView';
+import DashboardView from './components/dashboard/DashboardView';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
@@ -27,12 +31,25 @@ export default function App() {
   return (
     <>
     <AppLayout stats={stats} activeView={activeView} onNavigate={setActiveView}>
-      {activeView === 'upgrades' ? (
+      {activeView === 'dashboard' ? (
+        <DashboardView gameState={state} />
+      ) : activeView === 'upgrades' ? (
         <UpgradesView gameState={state} actions={actions} />
       ) : activeView === 'market' ? (
         <MarketView gameState={state} actions={actions} />
       ) : activeView === 'inventory' ? (
         <InventoryView gameState={state} actions={actions} />
+      ) : activeView === 'ships' ? (
+        <div className="flex flex-col gap-4">
+          <ShipLedgerView gameState={state} actions={actions} />
+          <CrewPanel
+            crew={state.resources.crew}
+            credits={state.player.credits}
+            onHire={actions.hireCrew}
+          />
+        </div>
+      ) : activeView === 'missions' ? (
+        <FactionMissionsView gameState={state} actions={actions} />
       ) : (
         <div className="text-[var(--text-dim)] text-sm">
           Active view: <span className="text-[var(--cyan)]">{activeView}</span>

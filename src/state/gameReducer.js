@@ -9,6 +9,10 @@ import {
 } from '../utils/constants';
 import { rollMarketCycle, quoteBuy, quoteSell, MARKET_TICKS_PER_CYCLE } from '../utils/economy';
 import { ENCOUNTER_DEFS, rollEncounterDef, ENCOUNTER_CHANCE_PER_TICK, CHOICE_EXPIRY_MS } from '../utils/events';
+import { SHIP_DEFS, FACTION_MISSION_DEFS, calculateMissionOutcome } from '../utils/ships';
+
+const CREW_HIRE_COST = 500;
+const CREW_UPKEEP_PER_TICK = 12;
 
 /**
  * Recomputes all derived capacity/risk stats from scratch based on current
@@ -235,8 +239,235 @@ function tick(state, now) {
   next = expireEncounterIfStale(next, now);
   next = rollForEncounter(next, now);
   next = regenActionEnergy(next, tickCount);
+  next = processShips(next, tickCount, now);
+  next = processActiveMissions(next, tickCount);
+  next = processCrewUpkeep(next, tickCount);
 
   return next;
+}
+
+function processShips(state, tickCount, now) {
+  if (!state.dockedShips || state.dockedShips.length === 0) return state;
+
+  let totalCredits = 0;
+  let totalTitanium = 0;
+  let creditsFromShips = 0;
+  const updatedShips = [];
+
+  for (const ship of state.dockedShips) {
+    const def = SHIP_DEFS[ship.defKey];
+    if (!def) continue;
+
+    // Skip ships on mission
+    if (ship.status === 'mission') {
+      updatedShips.push(ship);
+      continue;
+    }
+
+    // Only process if assigned crew and docked
+    if (ship.status !== 'docked' || !ship.assignedCrew || ship.assignedCrew.length < def.crewRequired) {
+      updatedShips.push(ship);
+      continue;
+    }
+
+    // Check if enough ticks passed for income
+    const ticksPerCycle = Math.floor(def.cycleTimeMs / (state.settings?.tickIntervalMs || 5000));
+    const ticksSinceLast = tickCount - (ship.lastIncomeTick || 0);
+
+    if (ticksSinceLast < ticksPerCycle) {
+      updatedShips.push(ship);
+      continue;
+    }
+
+    // Generate income
+    const income = Math.round(def.incomePerCycle.min + Math.random() * (def.incomePerCycle.max - def.incomePerCycle.min));
+    const riskBonus = def.riskBonus ? Math.round(income * (state.spaceport.raidRisk / 100) * def.riskBonus) : 0;
+    totalCredits += income + riskBonus;
+    creditsFromShips += income + riskBonus;
+
+    // Mining barges also yield titanium
+    if (def.yieldsResource) {
+      const yieldAmt = Math.round(def.yieldsResource.min + Math.random() * (def.yieldsResource.max - def.yieldsResource.min));
+      totalTitanium += yieldAmt;
+    }
+
+    // Deduct maintenance
+    totalCredits -= def.maintenancePerCycle;
+
+    updatedShips.push({
+      ...ship,
+      lastIncomeTick: tickCount,
+      totalIncome: (ship.totalIncome || 0) + income + riskBonus,
+      missionsCompleted: (ship.missionsCompleted || 0) + 1,
+    });
+  }
+
+  if (creditsFromShips > 0 || totalTitanium > 0) {
+    let logged = state;
+    if (creditsFromShips > 0) {
+      logged = appendLog(logged, {
+        type: 'income',
+        label: 'Ship Income',
+        message: `Fleet operations yielded ${creditsFromShips.toLocaleString()} credits${totalTitanium > 0 ? ` and ${totalTitanium} titanium` : ''}.`,
+        severity: 'cyan',
+      });
+    }
+    return {
+      ...logged,
+      player: {
+        ...logged.player,
+        credits: logged.player.credits + totalCredits,
+      },
+      resources: {
+        ...logged.resources,
+        titanium: {
+          ...logged.resources.titanium,
+          amount: Math.min(logged.resources.titanium.capacity, logged.resources.titanium.amount + totalTitanium),
+        },
+      },
+      dockedShips: updatedShips,
+    };
+  }
+
+  return { ...state, dockedShips: updatedShips };
+}
+
+function processActiveMissions(state, tickCount) {
+  if (!state.activeMissions || state.activeMissions.length === 0) return state;
+
+  let completed = [];
+  let stillActive = [];
+  let next = state;
+
+  for (const mission of state.activeMissions) {
+    const ticksRemaining = mission.ticksRemaining - 1;
+    if (ticksRemaining > 0) {
+      stillActive.push({ ...mission, ticksRemaining });
+    } else {
+      completed.push(mission);
+    }
+  }
+
+  next = { ...next, activeMissions: stillActive };
+
+  for (const mission of completed) {
+    const outcome = calculateMissionOutcome(mission, next);
+
+    if (outcome.success) {
+      let logged = appendLog(next, {
+        type: 'mission',
+        label: 'Mission Complete',
+        message: `${mission.label}: ${outcome.message}`,
+        severity: 'cyan',
+      });
+
+      next = {
+        ...logged,
+        player: {
+          ...logged.player,
+          credits: logged.player.credits + (outcome.rewards.credits || 0),
+          factionStanding: {
+            ...logged.player.factionStanding,
+            [mission.factionKey]: logged.player.factionStanding[mission.factionKey] + (outcome.rewards.standing || 0),
+          },
+        },
+        resources: {
+          ...logged.resources,
+          titanium: {
+            ...logged.resources.titanium,
+            amount: Math.min(
+              logged.resources.titanium.capacity,
+              logged.resources.titanium.amount + (outcome.rewards.titanium || 0)
+            ),
+          },
+          luxuryGoods: {
+            ...logged.resources.luxuryGoods,
+            amount: Math.min(
+              logged.resources.luxuryGoods.capacity,
+              logged.resources.luxuryGoods.amount + (outcome.rewards.luxuryGoods || 0)
+            ),
+          },
+        },
+        spaceport: outcome.benefit?.raidRiskReduction
+          ? { ...logged.spaceport, raidRisk: Math.max(5, logged.spaceport.raidRisk - outcome.benefit.raidRiskReduction) }
+          : logged.spaceport,
+      };
+
+      // Return ship to docked
+      if (mission.shipId) {
+        next = {
+          ...next,
+          dockedShips: next.dockedShips.map((s) =>
+            s.id === mission.shipId ? { ...s, status: 'docked', assignedCrew: s.assignedCrew } : s
+          ),
+        };
+      }
+    } else {
+      let logged = appendLog(next, {
+        type: 'mission',
+        label: 'Mission Failed',
+        message: `${mission.label}: ${outcome.message}`,
+        severity: 'amber',
+      });
+
+      next = {
+        ...logged,
+        player: {
+          ...logged.player,
+          energy: logged.player.energy - (outcome.penalties?.energyLost || 0),
+          factionStanding: {
+            ...logged.player.factionStanding,
+            [mission.factionKey]: Math.max(0, logged.player.factionStanding[mission.factionKey] - (outcome.penalties?.standingLoss || 0)),
+          },
+        },
+      };
+
+      // Return ship to docked
+      if (mission.shipId) {
+        next = {
+          ...next,
+          dockedShips: next.dockedShips.map((s) =>
+            s.id === mission.shipId ? { ...s, status: 'docked' } : s
+          ),
+        };
+      }
+    }
+  }
+
+  return next;
+}
+
+function processCrewUpkeep(state, tickCount) {
+  // Charge crew upkeep every 6 ticks (30s)
+  if (tickCount % 6 !== 0) return state;
+
+  const crew = state.resources.crew.current;
+  const upkeep = crew * CREW_UPKEEP_PER_TICK;
+
+  if (upkeep <= 0 || state.player.credits >= upkeep) {
+    return {
+      ...state,
+      player: {
+        ...state.player,
+        credits: state.player.credits - upkeep,
+      },
+    };
+  }
+
+  // Not enough credits - lose a crew member
+  return appendLog({
+    ...state,
+    player: { ...state.player, credits: 0 },
+    resources: {
+      ...state.resources,
+      crew: { ...state.resources.crew, current: Math.max(0, state.resources.crew.current - 1) },
+    },
+  }, {
+    type: 'upkeep',
+    label: 'Crew Deserted',
+    message: `Unable to pay crew wages. A crew member has deserted.`,
+    severity: 'amber',
+  });
 }
 
 function regenActionEnergy(state, tickCount) {
@@ -314,6 +545,144 @@ function sellResource(state, resourceKey, quantity) {
   };
 }
 
+function purchaseShip(state, defKey) {
+  const def = SHIP_DEFS[defKey];
+  if (!def) return state;
+
+  // Check dock capacity
+  const occupiedDocks = state.dockedShips?.length || 0;
+  const totalDocks = state.spaceport.docks.total;
+  if (occupiedDocks >= totalDocks) {
+    return state; // no dock space
+  }
+
+  const cost = def.purchaseCost;
+  if (state.player.credits < cost.credits || state.resources.titanium.amount < cost.titanium) {
+    return state; // can't afford
+  }
+
+  const newShip = {
+    id: `ship_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    defKey,
+    name: `${def.label} ${occupiedDocks + 1}`,
+    status: 'docked',
+    assignedCrew: [],
+    lastIncomeTick: state.meta.tickCount || 0,
+    totalIncome: 0,
+    missionsCompleted: 0,
+  };
+
+  return appendLog({
+    ...state,
+    player: {
+      ...state.player,
+      credits: state.player.credits - cost.credits,
+    },
+    resources: {
+      ...state.resources,
+      titanium: {
+        ...state.resources.titanium,
+        amount: state.resources.titanium.amount - cost.titanium,
+      },
+    },
+    dockedShips: [...(state.dockedShips || []), newShip],
+  }, {
+    type: 'purchase',
+    label: 'Ship Purchased',
+    message: `Acquired ${def.label}. Assign crew to begin operations.`,
+    severity: 'cyan',
+  });
+}
+
+function assignCrewToShip(state, shipId, crewIds) {
+  const ship = state.dockedShips?.find((s) => s.id === shipId);
+  if (!ship) return state;
+
+  const def = SHIP_DEFS[ship.defKey];
+  const availableCrew = (state.resources.crew.current || 0) - countAssignedCrew(state);
+
+  // Validate crew assignment
+  const crewToAssign = Math.min(crewIds.length, availableCrew + (ship.assignedCrew?.length || 0));
+  if (crewToAssign > def.crewRequired) {
+    crewIds = crewIds.slice(0, def.crewRequired);
+  }
+
+  return {
+    ...state,
+    dockedShips: state.dockedShips.map((s) =>
+      s.id === shipId ? { ...s, assignedCrew: crewIds.slice(0, def.crewRequired) } : s
+    ),
+  };
+}
+
+function countAssignedCrew(state) {
+  return (state.dockedShips || []).reduce((sum, ship) => sum + (ship.assignedCrew?.length || 0), 0);
+}
+
+function hireCrew(state, amount) {
+  const availableBunks = state.resources.crew.capacity - state.resources.crew.current;
+  const toHire = Math.min(amount, availableBunks);
+  const cost = toHire * CREW_HIRE_COST;
+
+  if (toHire <= 0 || state.player.credits < cost) return state;
+
+  return appendLog({
+    ...state,
+    player: { ...state.player, credits: state.player.credits - cost },
+    resources: {
+      ...state.resources,
+      crew: { ...state.resources.crew, current: state.resources.crew.current + toHire },
+    },
+  }, {
+    type: 'crew',
+    label: 'Crew Hired',
+    message: `Recruited ${toHire} crew member${toHire > 1 ? 's' : ''}.`,
+    severity: 'cyan',
+  });
+}
+
+function startMission(state, factionKey, missionKey, shipId = null) {
+  const factionDefs = FACTION_MISSION_DEFS[factionKey];
+  const missionDef = factionDefs?.[missionKey];
+  if (!missionDef) return state;
+
+  const req = missionDef.requirements;
+  if (state.player.energy < req.energy) return state;
+  if (state.resources.crew.current < (req.crew || 0)) return state;
+
+  // If ship required, assign it
+  let updatedShips = state.dockedShips;
+  if (shipId) {
+    const ship = state.dockedShips?.find((s) => s.id === shipId);
+    if (!ship || ship.status !== 'docked') return state;
+    updatedShips = state.dockedShips.map((s) =>
+      s.id === shipId ? { ...s, status: 'mission' } : s
+    );
+  }
+
+  const newMission = {
+    id: `mission_${Date.now()}`,
+    key: missionKey,
+    factionKey,
+    ...missionDef,
+    ticksRemaining: missionDef.durationTicks,
+    shipId,
+    startedAt: Date.now(),
+  };
+
+  return appendLog({
+    ...state,
+    player: { ...state.player, energy: state.player.energy - req.energy },
+    activeMissions: [...(state.activeMissions || []), newMission],
+    dockedShips: updatedShips,
+  }, {
+    type: 'mission',
+    label: 'Mission Started',
+    message: `${missionDef.label} underway. ETA: ${missionDef.durationTicks * 5}s`,
+    severity: 'cyan',
+  });
+}
+
 export function gameReducer(state, action) {
   switch (action.type) {
     case 'PURCHASE_UPGRADE':
@@ -333,6 +702,18 @@ export function gameReducer(state, action) {
 
     case 'SCOUT_TRADE_ROUTE':
       return scoutTradeRoute(state);
+
+    case 'PURCHASE_SHIP':
+      return purchaseShip(state, action.payload.defKey);
+
+    case 'ASSIGN_CREW':
+      return assignCrewToShip(state, action.payload.shipId, action.payload.crewIds);
+
+    case 'HIRE_CREW':
+      return hireCrew(state, action.payload.amount);
+
+    case 'START_MISSION':
+      return startMission(state, action.payload.factionKey, action.payload.missionKey, action.payload.shipId);
 
     case 'TICK':
       return tick(state, action.payload.now);

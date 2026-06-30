@@ -46,6 +46,7 @@ export const initialState = {
     { id: 'inv_repair_kit', name: 'Hull Repair Kit', quantity: 2, category: 'Equipment' },
   ],
   dockedShips: [],
+  activeMissions: [],
   activeEncounter: null,
   market: {
     fuel: { price: 12.5, trend: 'up', history: [11.8, 12.0, 12.5], activeEvent: null },
