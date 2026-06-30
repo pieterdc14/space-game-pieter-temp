@@ -11,6 +11,8 @@ import ShipLedgerView from './components/ships/ShipLedgerView';
 import CrewPanel from './components/crew/CrewPanel';
 import FactionMissionsView from './components/missions/FactionMissionsView';
 import DashboardView from './components/dashboard/DashboardView';
+import BlackMarketView from './components/blackmarket/BlackMarketView';
+import AchievementsView from './components/achievements/AchievementsView';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
@@ -50,6 +52,10 @@ export default function App() {
         </div>
       ) : activeView === 'missions' ? (
         <FactionMissionsView gameState={state} actions={actions} />
+      ) : activeView === 'blackmarket' ? (
+        <BlackMarketView gameState={state} actions={actions} />
+      ) : activeView === 'achievements' ? (
+        <AchievementsView gameState={state} />
       ) : (
         <div className="text-[var(--text-dim)] text-sm">
           Active view: <span className="text-[var(--cyan)]">{activeView}</span>

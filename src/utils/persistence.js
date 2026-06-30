@@ -1,4 +1,6 @@
 // src/utils/persistence.js
+import { initialState } from '../state/initialState';
+
 export function loadGame(key) {
   try {
     const raw = localStorage.getItem(key);
@@ -10,9 +12,23 @@ export function loadGame(key) {
       localStorage.removeItem(key);
       return null;
     }
-    // Ensure dockedShips and activeMissions arrays exist (for backward compatibility)
+    // Ensure arrays exist (for backward compatibility)
     if (!parsed.dockedShips) parsed.dockedShips = [];
     if (!parsed.activeMissions) parsed.activeMissions = [];
+    if (!parsed.specializedCrew) parsed.specializedCrew = [];
+    if (!parsed.eventLog) parsed.eventLog = [];
+
+    // Ensure new objects exist (for backward compatibility)
+    if (!parsed.blackMarket) {
+      parsed.blackMarket = initialState.blackMarket;
+    } else {
+      // Ensure all contraband types exist
+      if (!parsed.blackMarket.contraband) parsed.blackMarket.contraband = initialState.blackMarket.contraband;
+    }
+
+    if (!parsed.achievements) parsed.achievements = {};
+    if (!parsed.statistics) parsed.statistics = initialState.statistics;
+
     return parsed;
   } catch (err) {
     console.warn('Failed to load save, starting fresh:', err);

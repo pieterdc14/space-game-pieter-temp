@@ -8,11 +8,14 @@ import {
   SCOUT_TRADE_ROUTE_REWARD,
 } from '../utils/constants';
 import { rollMarketCycle, quoteBuy, quoteSell, MARKET_TICKS_PER_CYCLE } from '../utils/economy';
-import { ENCOUNTER_DEFS, rollEncounterDef, ENCOUNTER_CHANCE_PER_TICK, CHOICE_EXPIRY_MS } from '../utils/events';
+import { ENCOUNTER_DEFS, BOSS_ENCOUNTERS, rollEncounterDef, ENCOUNTER_CHANCE_PER_TICK, CHOICE_EXPIRY_MS } from '../utils/events';
 import { SHIP_DEFS, FACTION_MISSION_DEFS, calculateMissionOutcome } from '../utils/ships';
+import { BLACK_MARKET_GOODS, getHeatLevel, rollBustCheck, calculateBustPenalty, generateSpecialDeal } from '../utils/blackMarket';
+import { checkAchievements } from '../utils/achievements';
 
 const CREW_HIRE_COST = 500;
 const CREW_UPKEEP_PER_TICK = 12;
+const HEAT_DECAY_PER_TICK = 0.5;
 
 /**
  * Recomputes all derived capacity/risk stats from scratch based on current
@@ -128,12 +131,47 @@ function rollForEncounter(state, now) {
   if (state.activeEncounter) return state;
   if (Math.random() >= ENCOUNTER_CHANCE_PER_TICK) return state;
 
-  const defKey = rollEncounterDef();
+  const roll = rollEncounterDef(state);
+
+  // Handle boss encounters
+  if (roll.isBoss) {
+    const boss = BOSS_ENCOUNTERS[roll.key];
+    const built = boss.build(state);
+
+    return {
+      ...state,
+      activeEncounter: {
+        kind: 'boss',
+        defKey: roll.key,
+        label: boss.label,
+        glyph: boss.glyph,
+        message: built.message,
+        severity: built.severity,
+        choices: built.choices.map((c) => ({ id: c.id, label: c.label })),
+        expiresAt: now + CHOICE_EXPIRY_MS * 2, // Bosses give more time
+      },
+    };
+  }
+
+  // Regular encounters
+  const defKey = roll.key;
   const def = ENCOUNTER_DEFS[defKey];
   const built = def.build(state);
 
   if (def.type === 'auto') {
     const resolvedState = built.apply(state);
+
+    // Track statistics for raids
+    if (defKey === 'pirateRaid') {
+      const turretLevel = state.spaceport.upgrades.defenseTurrets.level;
+      if (turretLevel >= 2) {
+        resolvedState.statistics = {
+          ...(resolvedState.statistics || {}),
+          raidsRepelled: (resolvedState.statistics?.raidsRepelled || 0) + 1,
+        };
+      }
+    }
+
     const logged = appendLog(resolvedState, {
       type: 'auto',
       label: def.label,
@@ -168,12 +206,49 @@ function rollForEncounter(state, now) {
 
 function resolveEncounter(state, choiceId) {
   const encounter = state.activeEncounter;
-  if (!encounter || encounter.kind !== 'choice') return state;
+  if (!encounter || (encounter.kind !== 'choice' && encounter.kind !== 'boss')) return state;
 
+  // Handle boss encounters
+  if (encounter.kind === 'boss') {
+    const boss = BOSS_ENCOUNTERS[encounter.defKey];
+    const built = boss.build(state);
+    const choice = built.choices.find((c) => c.id === choiceId);
+    if (!choice) return { ...state, activeEncounter: null };
+
+    const resolvedState = choice.apply(state);
+
+    // Track boss defeats for achievements
+    if (choiceId === 'fight' || choiceId === 'attack') {
+      const turretLevel = state.spaceport.upgrades.defenseTurrets.level;
+      const success = turretLevel >= 5 ? 0.85 : turretLevel >= 3 ? 0.55 : 0.25;
+      if (Math.random() < success) {
+        resolvedState.statistics = {
+          ...(resolvedState.statistics || {}),
+          bossesDefeated: {
+            ...(resolvedState.statistics?.bossesDefeated || {}),
+            [encounter.defKey]: true,
+          },
+        };
+      }
+    }
+    if (choiceId === 'welcome' && encounter.defKey === 'alienVessel') {
+      if (Math.random() < 0.6) {
+        resolvedState.statistics = { ...(resolvedState.statistics || {}), alienContact: true };
+      }
+    }
+
+    const logged = appendLog(resolvedState, {
+      type: 'boss',
+      label: boss.label,
+      message: choice.resultMessage,
+      severity: choiceId === 'decline' || choiceId === 'ignore' ? 'dim' : 'cyan',
+    });
+
+    return { ...logged, activeEncounter: null };
+  }
+
+  // Regular choice encounters
   const def = ENCOUNTER_DEFS[encounter.defKey];
-  // Rebuilt from current state rather than cached from roll time — defs are
-  // pure functions of state, so this keeps any randomized amounts (e.g.
-  // salvage yield) consistent between the modal text and the applied effect.
   const built = def.build(state);
   const choice = built.choices.find((c) => c.id === choiceId);
   if (!choice) return { ...state, activeEncounter: null };
@@ -234,6 +309,8 @@ function tick(state, now) {
       ...next,
       market: rollMarketCycle(next.market),
     };
+    // Also rotate black market deals every cycle
+    next = rotateBlackMarketDeal(next);
   }
 
   next = expireEncounterIfStale(next, now);
@@ -242,8 +319,44 @@ function tick(state, now) {
   next = processShips(next, tickCount, now);
   next = processActiveMissions(next, tickCount);
   next = processCrewUpkeep(next, tickCount);
+  next = decayHeat(next);
+
+  // Check achievements
+  const { state: withAchievements, newlyUnlocked } = checkAchievements(next);
+  next = withAchievements;
+
+  // Log newly unlocked achievements
+  for (const achievement of newlyUnlocked) {
+    next = appendLog(next, {
+      type: 'achievement',
+      label: 'Achievement Unlocked',
+      message: `${achievement.label}: ${achievement.description}`,
+      severity: 'cyan',
+    });
+  }
 
   return next;
+}
+
+function decayHeat(state) {
+  if (!state.blackMarket?.heat) return state;
+  const newHeat = Math.max(0, state.blackMarket.heat - HEAT_DECAY_PER_TICK);
+  return {
+    ...state,
+    blackMarket: { ...state.blackMarket, heat: newHeat },
+  };
+}
+
+function rotateBlackMarketDeal(state) {
+  // 20% chance to get a special deal each cycle
+  if (Math.random() < 0.2 && !state.blackMarket?.specialDeal) {
+    const deal = generateSpecialDeal(state);
+    return {
+      ...state,
+      blackMarket: { ...state.blackMarket, specialDeal: { ...deal, startedAt: Date.now() } },
+    };
+  }
+  return state;
 }
 
 function processShips(state, tickCount, now) {
@@ -633,10 +746,121 @@ function hireCrew(state, amount) {
       ...state.resources,
       crew: { ...state.resources.crew, current: state.resources.crew.current + toHire },
     },
+    statistics: {
+      ...(state.statistics || {}),
+      crewHired: (state.statistics?.crewHired || 0) + toHire,
+    },
   }, {
     type: 'crew',
     label: 'Crew Hired',
     message: `Recruited ${toHire} crew member${toHire > 1 ? 's' : ''}.`,
+    severity: 'cyan',
+  });
+}
+
+// Black market functions
+function buyBlackMarketGoods(state, goodsKey, quantity) {
+  const goods = BLACK_MARKET_GOODS[goodsKey];
+  if (!goods) return state;
+
+  const price = goods.basePrice * (1 + (Math.random() - 0.5) * goods.volatility);
+  const totalCost = Math.round(price * quantity);
+
+  if (state.player.credits < totalCost) return state;
+
+  // Roll for bust
+  if (rollBustCheck(goods.risk, state.blackMarket?.heat || 0)) {
+    const penalty = calculateBustPenalty(state);
+    return appendLog({
+      ...state,
+      player: { ...state.player, credits: state.player.credits - penalty.creditsLost },
+      player: {
+        ...state.player,
+        factionStanding: {
+          ...state.player.factionStanding,
+          coreWorldsNavy: Math.max(-50, state.player.factionStanding.coreWorldsNavy - penalty.standingLoss),
+        },
+      },
+      blackMarket: { ...(state.blackMarket || {}), heat: penalty.heatReset },
+    }, {
+      type: 'bust',
+      label: 'Navy Raid!',
+      message: `Navy forces caught you in a black market deal! Fined ${penalty.creditsLost.toLocaleString()} credits.`,
+      severity: 'amber',
+    });
+  }
+
+  const heatGain = goods.heatGain * quantity;
+
+  return appendLog({
+    ...state,
+    player: { ...state.player, credits: state.player.credits - totalCost },
+    blackMarket: {
+      ...(state.blackMarket || {}),
+      heat: Math.min(100, (state.blackMarket?.heat || 0) + heatGain),
+      contraband: {
+        ...(state.blackMarket?.contraband || {}),
+        [goodsKey]: {
+          ...(state.blackMarket?.contraband?.[goodsKey] || {}),
+          amount: (state.blackMarket?.contraband?.[goodsKey]?.amount || 0) + quantity,
+        },
+      },
+    },
+  }, {
+    type: 'blackmarket',
+    label: 'Black Market Purchase',
+    message: `Acquired ${quantity}x ${goods.label} for ${totalCost.toLocaleString()} credits. Heat +${heatGain}.`,
+    severity: 'cyan',
+  });
+}
+
+function sellBlackMarketGoods(state, goodsKey, quantity) {
+  const goods = BLACK_MARKET_GOODS[goodsKey];
+  if (!goods) return state;
+
+  const held = state.blackMarket?.contraband?.[goodsKey]?.amount || 0;
+  const toSell = Math.min(quantity, held);
+  if (toSell <= 0) return state;
+
+  const price = goods.basePrice * (1 + (Math.random() - 0.5) * goods.volatility) * 0.9; // 10% cut
+  const proceeds = Math.round(price * toSell);
+
+  // Roll for bust (less risky when selling)
+  if (rollBustCheck(goods.risk * 0.5, state.blackMarket?.heat || 0)) {
+    const penalty = calculateBustPenalty(state);
+    return appendLog({
+      ...state,
+      player: { ...state.player, credits: state.player.credits - penalty.creditsLost },
+      blackMarket: { ...(state.blackMarket || {}), heat: penalty.heatReset },
+    }, {
+      type: 'bust',
+      label: 'Navy Raid!',
+      message: `Navy forces caught you in a black market deal! Fined ${penalty.creditsLost.toLocaleString()} credits.`,
+      severity: 'amber',
+    });
+  }
+
+  return appendLog({
+    ...state,
+    player: { ...state.player, credits: state.player.credits + proceeds },
+    blackMarket: {
+      ...(state.blackMarket || {}),
+      contraband: {
+        ...(state.blackMarket?.contraband || {}),
+        [goodsKey]: {
+          ...(state.blackMarket?.contraband?.[goodsKey] || {}),
+          amount: Math.max(0, held - toSell),
+        },
+      },
+    },
+    statistics: {
+      ...(state.statistics || {}),
+      totalCreditsEarned: (state.statistics?.totalCreditsEarned || 0) + proceeds,
+    },
+  }, {
+    type: 'blackmarket',
+    label: 'Contraband Sold',
+    message: `Sold ${toSell}x ${goods.label} for ${proceeds.toLocaleString()} credits.`,
     severity: 'cyan',
   });
 }
@@ -689,10 +913,24 @@ export function gameReducer(state, action) {
       return purchaseUpgrade(state, action.payload.upgradeKey);
 
     case 'BUY_RESOURCE':
-      return buyResource(state, action.payload.resource, action.payload.amount);
+      const buyState = buyResource(state, action.payload.resource, action.payload.amount);
+      return {
+        ...buyState,
+        statistics: {
+          ...(buyState.statistics || {}),
+          tradeCount: (buyState.statistics?.tradeCount || 0) + 1,
+        },
+      };
 
     case 'SELL_RESOURCE':
-      return sellResource(state, action.payload.resource, action.payload.amount);
+      const sellState = sellResource(state, action.payload.resource, action.payload.amount);
+      return {
+        ...sellState,
+        statistics: {
+          ...(sellState.statistics || {}),
+          tradeCount: (sellState.statistics?.tradeCount || 0) + 1,
+        },
+      };
 
     case 'RESOLVE_ENCOUNTER':
       return resolveEncounter(state, action.payload.choiceId);
@@ -714,6 +952,12 @@ export function gameReducer(state, action) {
 
     case 'START_MISSION':
       return startMission(state, action.payload.factionKey, action.payload.missionKey, action.payload.shipId);
+
+    case 'BUY_BLACK_MARKET':
+      return buyBlackMarketGoods(state, action.payload.goods, action.payload.quantity);
+
+    case 'SELL_BLACK_MARKET':
+      return sellBlackMarketGoods(state, action.payload.goods, action.payload.quantity);
 
     case 'TICK':
       return tick(state, action.payload.now);

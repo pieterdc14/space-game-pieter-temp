@@ -5,9 +5,11 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', glyph: '◈' },
   { id: 'upgrades', label: 'Spaceport Upgrades', glyph: '▲' },
   { id: 'market', label: 'Commodity Market', glyph: '◆' },
+  { id: 'blackmarket', label: 'Black Market', glyph: '☠' },
   { id: 'inventory', label: 'Cargo Inventory', glyph: '▣' },
   { id: 'ships', label: 'Ship Ledger', glyph: '▤' },
   { id: 'missions', label: 'Faction Missions', glyph: '✦' },
+  { id: 'achievements', label: 'Achievements', glyph: '★' },
 ];
 
 export default function Sidebar({ activeView, onNavigate, isOpen, onClose }) {
@@ -35,7 +37,7 @@ export default function Sidebar({ activeView, onNavigate, isOpen, onClose }) {
             Spaceport OS
           </span>
           <div className="text-[10px] text-[var(--text-dim)] uppercase tracking-wider mt-0.5">
-            v0.1.0 // local terminal
+            v0.2.0 // local terminal
           </div>
         </div>
 

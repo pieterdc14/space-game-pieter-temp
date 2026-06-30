@@ -5,6 +5,7 @@
 //    a flare already hit). Surfaced as a toast, logged immediately.
 //  - "choice": blocks on a player decision (accept/decline). Surfaced as a
 //    modal; nothing is applied to state or logged until resolved.
+//  - "boss": special major encounter with unique rewards/penalties
 //
 // `weight` controls relative pick frequency when an encounter rolls.
 // `build(state)` returns the runtime content + effect for that draw, so the
@@ -13,6 +14,191 @@
 
 export const ENCOUNTER_CHANCE_PER_TICK = 0.06; // ~6% per 5s tick while no encounter is active
 export const CHOICE_EXPIRY_MS = 25000; // unanswered offers auto-decline after this long
+export const BOSS_CHANCE_MULTIPLIER = 0.15; // bosses are rarer
+
+// Boss encounters - special events with major consequences
+export const BOSS_ENCOUNTERS = {
+  pirateKing: {
+    label: 'Pirate King',
+    glyph: '👑',
+    description: 'The notorious Pirate King demands tribute... or else.',
+    weight: 1,
+    triggerCondition: (state) => state.spaceport.raidRisk >= 50,
+    build: (state) => {
+      const tribute = Math.round(state.player.credits * 0.12);
+      const turretLevel = state.spaceport.upgrades.defenseTurrets.level;
+
+      return {
+        message: `The Pirate King's flagship appears in-system. "Pay ${tribute.toLocaleString()} credits tribute, or we take it by force."`,
+        severity: 'amber',
+        choices: [
+          {
+            id: 'pay',
+            label: `Pay tribute (-${tribute.toLocaleString()} cr, avoid conflict)`,
+            resultMessage: 'You paid the tribute. The Pirate King leaves peacefully, but your reputation suffers.',
+            apply: (s) => ({
+              ...s,
+              player: {
+                ...s.player,
+                credits: s.player.credits - tribute,
+                factionStanding: {
+                  ...s.player.factionStanding,
+                  coreWorldsNavy: s.player.factionStanding.coreWorldsNavy - 5,
+                  outerRimSyndicate: s.player.factionStanding.outerRimSyndicate + 3,
+                },
+              },
+            }),
+          },
+          {
+            id: 'fight',
+            label: `Defend station (turrets Lv.${turretLevel} + naval support)`,
+            resultMessage: turretLevel >= 5
+              ? 'Your defenses overwhelmed the Pirate King! Incredible victory — reputation soars!'
+              : turretLevel >= 3
+                ? 'A hard-fought battle. The Pirate King flees, but damage was sustained.'
+                : 'Outmatched. Heavy losses, but you survived.',
+            apply: (s) => {
+              const success = turretLevel >= 5 ? 0.85 : turretLevel >= 3 ? 0.55 : 0.25;
+              if (Math.random() < success) {
+                const reward = 8000 + Math.round(Math.random() * 4000);
+                return {
+                  ...s,
+                  player: {
+                    ...s.player,
+                    credits: s.player.credits + reward,
+                    factionStanding: {
+                      ...s.player.factionStanding,
+                      coreWorldsNavy: s.player.factionStanding.coreWorldsNavy + 15,
+                      outerRimSyndicate: s.player.factionStanding.outerRimSyndicate - 20,
+                    },
+                  },
+                  spaceport: { ...s.spaceport, raidRisk: Math.max(5, s.spaceport.raidRisk - 20) },
+                };
+              }
+              // Failed defense
+              const losses = Math.round(s.resources.fuel.amount * 0.3);
+              return {
+                ...s,
+                resources: {
+                  ...s.resources,
+                  fuel: { ...s.resources.fuel, amount: s.resources.fuel.amount - losses },
+                },
+                spaceport: { ...s.spaceport, raidRisk: Math.min(95, s.spaceport.raidRisk + 15) },
+              };
+            },
+          },
+          {
+            id: 'bribe',
+            label: 'Offer alliance (+Rep with Syndicate, risk betrayal)',
+            resultMessage: Math.random() < 0.4
+              ? 'The Pirate King accepts your gesture. A powerful ally... for now.'
+              : 'Double-cross! They took your offer and attacked anyway.',
+            apply: (s) => {
+              const betrayed = Math.random() < 0.4;
+              if (!betrayed) {
+                return {
+                  ...s,
+                  player: {
+                    ...s.player,
+                    factionStanding: {
+                      ...s.player.factionStanding,
+                      outerRimSyndicate: s.player.factionStanding.outerRimSyndicate + 25,
+                      coreWorldsNavy: s.player.factionStanding.coreWorldsNavy - 10,
+                    },
+                  },
+                  spaceport: { ...s.spaceport, raidRisk: Math.max(5, s.spaceport.raidRisk - 30) },
+                };
+              }
+              const losses = Math.round(s.player.credits * 0.1);
+              return {
+                ...s,
+                player: { ...s.player, credits: s.player.credits - losses },
+                spaceport: { ...s.spaceport, raidRisk: Math.min(95, s.spaceport.raidRisk + 10) },
+              };
+            },
+          },
+        ],
+      };
+    },
+  },
+
+  alienVessel: {
+    label: 'Alien Vessel',
+    glyph: '👽',
+    description: 'An unknown ship appears. Friend or foe?',
+    weight: 0.5,
+    triggerCondition: (state) => state.meta.tickCount > 36, // only after 3 minutes
+    build: (state) => ({
+      message: 'An alien vessel drops out of hyperspace, its hull shimmering with unknown technology. It hails you in static-laced signals.',
+      severity: 'cyan',
+      choices: [
+        {
+          id: 'welcome',
+          label: 'Open communications (risk: unknown)',
+          resultMessage: Math.random() < 0.6
+            ? 'Contact successful! They share valuable tech research.'
+            : 'The signal was a trap. Systems scrambled, energy drained.',
+          apply: (s) => {
+            const success = Math.random() < 0.6;
+            if (success) {
+              return {
+                ...s,
+                player: {
+                  ...s.player,
+                  credits: s.player.credits + 2000,
+                  factionStanding: {
+                    ...s.player.factionStanding,
+                    freeTradersGuild: s.player.factionStanding.freeTradersGuild + 10,
+                  },
+                },
+              };
+            }
+            return {
+              ...s,
+              resources: {
+                ...s.resources,
+                energy: { ...s.resources.energy, amount: Math.round(s.resources.energy.amount * 0.5) },
+              },
+            };
+          },
+        },
+        {
+          id: 'defend',
+          label: 'Raise shields and prepare defenses',
+          resultMessage: 'You took no chances. The vessel departs without incident.',
+          apply: (s) => ({ ...s }),
+        },
+        {
+          id: 'attack',
+          label: 'Open fire (high risk, high reward)',
+          resultMessage: Math.random() < 0.35
+            ? 'Incredible! The alien vessel was destroyed. Salvage recovered!'
+            : 'Your weapons bounce off. Retaliation is devastating.',
+          apply: (s) => {
+            const success = Math.random() < 0.35;
+            if (success) {
+              return {
+                ...s,
+                player: { ...s.player, credits: s.player.credits + 10000 },
+                resources: {
+                  ...s.resources,
+                  titanium: { ...s.resources.titanium, amount: Math.min(s.resources.titanium.capacity, s.resources.titanium.amount + 200) },
+                },
+              };
+            }
+            return {
+              ...s,
+              resources: {
+                ...s.resources,
+                fuel: { ...s.resources.fuel, amount: Math.round(s.resources.fuel.amount * 0.3) },
+              },
+            };
+          },
+        },
+      ],
+    }),
+  },
+};
 
 export const ENCOUNTER_DEFS = {
   pirateRaid: {
@@ -170,15 +356,24 @@ export const ENCOUNTER_DEFS = {
 
 /**
  * Picks one encounter definition using weighted random selection.
+ * Returns encounter key and whether it's a boss encounter.
  */
-export function rollEncounterDef() {
+export function rollEncounterDef(state) {
+  // Check for boss encounters first (rare)
+  for (const [key, boss] of Object.entries(BOSS_ENCOUNTERS)) {
+    if (boss.triggerCondition(state) && Math.random() < BOSS_CHANCE_MULTIPLIER * boss.weight) {
+      return { key, isBoss: true };
+    }
+  }
+
+  // Regular encounters
   const entries = Object.entries(ENCOUNTER_DEFS);
   const totalWeight = entries.reduce((sum, [, def]) => sum + def.weight, 0);
   let roll = Math.random() * totalWeight;
 
   for (const [key, def] of entries) {
     roll -= def.weight;
-    if (roll <= 0) return key;
+    if (roll <= 0) return { key, isBoss: false };
   }
-  return entries[0][0]; // fallback, should be unreachable
+  return { key: entries[0][0], isBoss: false };
 }

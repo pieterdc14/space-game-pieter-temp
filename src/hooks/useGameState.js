@@ -98,6 +98,14 @@ export function useGameState() {
     dispatch({ type: 'START_MISSION', payload: { factionKey, missionKey, shipId } });
   }, []);
 
+  const buyBlackMarketGoods = useCallback((goods, quantity) => {
+    dispatch({ type: 'BUY_BLACK_MARKET', payload: { goods, quantity } });
+  }, []);
+
+  const sellBlackMarketGoods = useCallback((goods, quantity) => {
+    dispatch({ type: 'SELL_BLACK_MARKET', payload: { goods, quantity } });
+  }, []);
+
   const resetGame = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
     dispatch({ type: 'RESET', payload: { initialState } });
@@ -115,6 +123,8 @@ export function useGameState() {
       assignCrew,
       hireCrew,
       startMission,
+      buyBlackMarketGoods,
+      sellBlackMarketGoods,
       resolveEncounter,
       scoutTradeRoute,
       dismissAlert,

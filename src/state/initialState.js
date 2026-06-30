@@ -3,7 +3,7 @@ import { BASE_STATS } from '../utils/constants';
 
 export const initialState = {
   meta: {
-    version: '0.1.0',
+    version: '0.2.0',
     lastSaved: Date.now(),
     lastTick: Date.now(),
     tickCount: 0,
@@ -52,6 +52,29 @@ export const initialState = {
     fuel: { price: 12.5, trend: 'up', history: [11.8, 12.0, 12.5], activeEvent: null },
     titanium: { price: 45.0, trend: 'down', history: [48.0, 46.5, 45.0], activeEvent: null },
     luxuryGoods: { price: 220.0, trend: 'stable', history: [218, 221, 220], activeEvent: null },
+  },
+  blackMarket: {
+    heat: 0,
+    specialDeal: null,
+    contraband: {
+      combatStims: { amount: 0, price: 180 },
+      encryptedDatacores: { amount: 0, price: 450 },
+      exoticSpice: { amount: 0, price: 850 },
+      militaryParts: { amount: 0, price: 320 },
+    },
+  },
+  specializedCrew: [],
+  achievements: {},
+  statistics: {
+    raidsRepelled: 0,
+    missionsCompleted: 0,
+    missionsFailed: 0,
+    tradeCount: 0,
+    crewHired: 0,
+    bossesDefeated: { pirateKing: false, alienVessel: false },
+    alienContact: false,
+    totalCreditsEarned: 0,
+    totalTitaniumMined: 0,
   },
   eventLog: [],
   settings: {
