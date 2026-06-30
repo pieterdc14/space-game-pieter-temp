@@ -4,10 +4,19 @@ export function loadGame(key) {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed?.player || !parsed?.resources) return null;
+    // Validate that the saved state has the expected structure
+    if (!parsed?.player || !parsed?.resources || !parsed?.spaceport) {
+      console.warn('Invalid save state structure, starting fresh');
+      localStorage.removeItem(key);
+      return null;
+    }
+    // Ensure dockedShips and activeMissions arrays exist (for backward compatibility)
+    if (!parsed.dockedShips) parsed.dockedShips = [];
+    if (!parsed.activeMissions) parsed.activeMissions = [];
     return parsed;
   } catch (err) {
     console.warn('Failed to load save, starting fresh:', err);
+    localStorage.removeItem(key);
     return null;
   }
 }

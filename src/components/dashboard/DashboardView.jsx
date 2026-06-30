@@ -6,14 +6,16 @@ import MarketSnapshot from './MarketSnapshot';
 import StandingOverview from './StandingOverview';
 
 export default function DashboardView({ gameState }) {
-  const { player, resources, spaceport, dockedShips, activeMissions, eventLog } = gameState;
+  const { player, resources, spaceport, market, eventLog } = gameState;
+  const dockedShips = gameState.dockedShips || [];
+  const activeMissions = gameState.activeMissions || [];
 
-  const totalCrewAssigned = (dockedShips || []).reduce(
+  const totalCrewAssigned = dockedShips.reduce(
     (sum, ship) => sum + (ship.assignedCrew?.length || 0),
     0
   );
 
-  const fleetIncome = (dockedShips || [])
+  const fleetIncome = dockedShips
     .filter((ship) => ship.status === 'docked' && (ship.assignedCrew?.length || 0) >= 2)
     .reduce((sum, ship) => {
       const base = 100; // approximate
