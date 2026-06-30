@@ -5,7 +5,8 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', glyph: '◈' },
   { id: 'upgrades', label: 'Spaceport Upgrades', glyph: '▲' },
   { id: 'market', label: 'Commodity Market', glyph: '◆' },
-  { id: 'ships', label: 'Ship Ledger', glyph: '▣' },
+  { id: 'inventory', label: 'Cargo Inventory', glyph: '▣' },
+  { id: 'ships', label: 'Ship Ledger', glyph: '▤' },
   { id: 'missions', label: 'Faction Missions', glyph: '✦' },
 ];
 

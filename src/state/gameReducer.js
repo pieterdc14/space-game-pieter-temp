@@ -1,6 +1,12 @@
 // src/state/gameReducer.js
 import { UPGRADE_DEFS, getUpgradeCost, isMaxLevel } from '../utils/upgrades';
-import { BASE_STATS } from '../utils/constants';
+import {
+  BASE_STATS,
+  ACTION_ENERGY_REGEN_AMOUNT,
+  ACTION_ENERGY_REGEN_INTERVAL_TICKS,
+  SCOUT_TRADE_ROUTE_COST,
+  SCOUT_TRADE_ROUTE_REWARD,
+} from '../utils/constants';
 import { rollMarketCycle, quoteBuy, quoteSell, MARKET_TICKS_PER_CYCLE } from '../utils/economy';
 import { ENCOUNTER_DEFS, rollEncounterDef, ENCOUNTER_CHANCE_PER_TICK, CHOICE_EXPIRY_MS } from '../utils/events';
 
@@ -44,6 +50,7 @@ function applyUpgradeEffects(state) {
     spaceport: {
       ...state.spaceport,
       raidRisk: Math.max(BASE_STATS.baseRaidRisk - turrets.raidRiskReduction, 5), // floor at 5%
+      cargoCapacity: BASE_STATS.cargoBayCapacity + cargo.inventoryCapacityBonus,
     },
   };
 }
@@ -227,8 +234,47 @@ function tick(state, now) {
 
   next = expireEncounterIfStale(next, now);
   next = rollForEncounter(next, now);
+  next = regenActionEnergy(next, tickCount);
 
   return next;
+}
+
+function regenActionEnergy(state, tickCount) {
+  if (tickCount % ACTION_ENERGY_REGEN_INTERVAL_TICKS !== 0) return state;
+  if (state.player.energy >= state.player.maxEnergy) return state;
+
+  return {
+    ...state,
+    player: {
+      ...state.player,
+      energy: Math.min(state.player.maxEnergy, state.player.energy + ACTION_ENERGY_REGEN_AMOUNT),
+    },
+  };
+}
+
+function scoutTradeRoute(state) {
+  if (state.player.energy < SCOUT_TRADE_ROUTE_COST) return state; // not enough AP — no-op
+
+  const reward = Math.round(
+    SCOUT_TRADE_ROUTE_REWARD.min +
+      Math.random() * (SCOUT_TRADE_ROUTE_REWARD.max - SCOUT_TRADE_ROUTE_REWARD.min)
+  );
+
+  const resolvedState = {
+    ...state,
+    player: {
+      ...state.player,
+      energy: state.player.energy - SCOUT_TRADE_ROUTE_COST,
+      credits: state.player.credits + reward,
+    },
+  };
+
+  return appendLog(resolvedState, {
+    type: 'action',
+    label: 'Scout Trade Route',
+    message: `Scouted a trade route and pocketed ${reward.toLocaleString()} credits. (-${SCOUT_TRADE_ROUTE_COST} energy)`,
+    severity: 'cyan',
+  });
 }
 
 function buyResource(state, resourceKey, quantity) {
@@ -284,6 +330,9 @@ export function gameReducer(state, action) {
 
     case 'DISMISS_ALERT':
       return dismissAlert(state);
+
+    case 'SCOUT_TRADE_ROUTE':
+      return scoutTradeRoute(state);
 
     case 'TICK':
       return tick(state, action.payload.now);

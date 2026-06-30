@@ -11,6 +11,8 @@ export const initialState = {
   player: {
     name: 'Commander',
     credits: 5000,
+    energy: 100,
+    maxEnergy: 100,
     factionStanding: {
       freeTradersGuild: 0,
       coreWorldsNavy: 0,
@@ -28,6 +30,7 @@ export const initialState = {
     name: 'Outpost Theta-9',
     tier: 1,
     raidRisk: BASE_STATS.baseRaidRisk,
+    cargoCapacity: BASE_STATS.cargoBayCapacity,
     docks: { total: 2, occupied: 1 },
     upgrades: {
       solarArray: { level: 0, nextCost: { credits: 800, titanium: 20 } },
@@ -35,6 +38,13 @@ export const initialState = {
       defenseTurrets: { level: 0, nextCost: { credits: 1000, titanium: 50 } },
     },
   },
+  inventory: [
+    { id: 'inv_fuel', name: 'Fuel Cells', quantity: 200, category: 'Commodity' },
+    { id: 'inv_titanium', name: 'Raw Titanium', quantity: 150, category: 'Commodity' },
+    { id: 'inv_spice', name: 'Spice', quantity: 0, category: 'Commodity' },
+    { id: 'inv_stims', name: 'Combat Stims', quantity: 0, category: 'Contraband' },
+    { id: 'inv_repair_kit', name: 'Hull Repair Kit', quantity: 2, category: 'Equipment' },
+  ],
   dockedShips: [],
   activeEncounter: null,
   market: {

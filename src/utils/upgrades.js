@@ -18,7 +18,7 @@ export const UPGRADE_DEFS = {
   },
   cargoBay: {
     label: 'Cargo Bay',
-    description: 'Reinforces storage holds, raising resource capacity.',
+    description: 'Reinforces storage holds, raising resource and inventory capacity.',
     glyph: '▣',
     maxLevel: 10,
     baseCost: { credits: 600, titanium: 35 },
@@ -27,9 +27,10 @@ export const UPGRADE_DEFS = {
       titaniumCapacityBonus: level * 250,
       luxuryGoodsCapacityBonus: level * 100,
       fuelCapacityBonus: level * 150,
+      inventoryCapacityBonus: level * 200,
     }),
     effectLabel: (level) =>
-      `+${level * 250} titanium / +${level * 150} fuel / +${level * 100} luxury cap.`,
+      `+${level * 250} titanium / +${level * 150} fuel / +${level * 100} luxury / +${level * 200} cargo slots`,
   },
   defenseTurrets: {
     label: 'Defense Turrets',

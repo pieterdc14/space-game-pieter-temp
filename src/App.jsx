@@ -5,6 +5,8 @@ import UpgradesView from './components/upgrades/UpgradesView';
 import MarketView from './components/market/MarketView';
 import EventModal from './components/events/EventModal';
 import EventLog from './components/events/EventLog';
+import InventoryView from './components/inventory/InventoryView';
+import ScoutTradeRouteButton from './components/actions/ScoutTradeRouteButton';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
@@ -13,6 +15,8 @@ export default function App() {
 
   const stats = {
     credits: state.player.credits,
+    energy: state.player.energy,
+    maxEnergy: state.player.maxEnergy,
     powerUsed: Math.round(state.resources.energy.amount),
     powerCapacity: state.resources.energy.capacity,
     crewCount: state.resources.crew.current,
@@ -27,6 +31,8 @@ export default function App() {
         <UpgradesView gameState={state} actions={actions} />
       ) : activeView === 'market' ? (
         <MarketView gameState={state} actions={actions} />
+      ) : activeView === 'inventory' ? (
+        <InventoryView gameState={state} actions={actions} />
       ) : (
         <div className="text-[var(--text-dim)] text-sm">
           Active view: <span className="text-[var(--cyan)]">{activeView}</span>
@@ -34,6 +40,10 @@ export default function App() {
       )}
 
       <div className="mt-6">
+        <ScoutTradeRouteButton energy={state.player.energy} onScout={actions.scoutTradeRoute} />
+      </div>
+
+      <div className="mt-4">
         <EventLog entries={state.eventLog} />
       </div>
     </AppLayout>

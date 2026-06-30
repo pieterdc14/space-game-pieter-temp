@@ -74,6 +74,10 @@ export function useGameState() {
     dispatch({ type: 'RESOLVE_ENCOUNTER', payload: { choiceId } });
   }, []);
 
+  const scoutTradeRoute = useCallback(() => {
+    dispatch({ type: 'SCOUT_TRADE_ROUTE' });
+  }, []);
+
   const dismissAlert = useCallback(() => {
     dispatch({ type: 'DISMISS_ALERT' });
   }, []);
@@ -92,6 +96,7 @@ export function useGameState() {
       purchaseUpgrade,
       dockShip,
       resolveEncounter,
+      scoutTradeRoute,
       dismissAlert,
       resetGame
     }

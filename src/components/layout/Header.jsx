@@ -1,6 +1,34 @@
 // src/components/layout/Header.jsx
 import React from 'react';
 
+function EnergyBar({ energy, maxEnergy }) {
+  const pct = maxEnergy ? Math.max(0, Math.min(100, (energy / maxEnergy) * 100)) : 0;
+  const critical = energy === 0;
+
+  return (
+    <div className="flex flex-col items-start px-3 sm:px-4 border-l border-[var(--hairline)] min-w-[110px]">
+      <div className="flex items-center justify-between w-full mb-1">
+        <span className="text-[10px] uppercase tracking-[0.2em] text-[var(--text-dim)]">Energy</span>
+        <span
+          className={`text-[10px] font-medium ${critical ? 'text-[var(--amber)] text-glow-amber' : 'text-[var(--energy-green)] text-glow-green'}`}
+        >
+          {Math.round(energy)}/{maxEnergy}
+        </span>
+      </div>
+      <div className="h-1.5 w-24 sm:w-28 bg-[var(--panel-raised)] rounded-full overflow-hidden">
+        <div
+          className="h-full rounded-full transition-all duration-500"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: critical ? 'var(--amber)' : 'var(--energy-green)',
+            boxShadow: critical ? 'none' : '0 0 6px 0px var(--energy-green)',
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function StatReadout({ label, value, accent = 'cyan', unit = '' }) {
   const accentClass = accent === 'amber' ? 'text-[var(--amber)] text-glow-amber' : 'text-[var(--cyan)] text-glow-cyan';
 
@@ -16,7 +44,7 @@ function StatReadout({ label, value, accent = 'cyan', unit = '' }) {
 }
 
 export default function Header({ stats, portName = 'OUTPOST THETA-9', onToggleSidebar }) {
-  const { credits, powerUsed, powerCapacity, crewCount, crewCapacity, securityRating } = stats;
+  const { credits, energy, maxEnergy, powerUsed, powerCapacity, crewCount, crewCapacity, securityRating } = stats;
 
   const powerPct = powerCapacity ? powerUsed / powerCapacity : 0;
   const powerAccent = powerPct > 0.85 ? 'amber' : 'cyan';
@@ -53,6 +81,7 @@ export default function Header({ stats, portName = 'OUTPOST THETA-9', onToggleSi
 
         <div className="flex items-center overflow-x-auto no-scrollbar">
           <StatReadout label="Credits" value={credits.toLocaleString()} accent="cyan" unit="cr" />
+          <EnergyBar energy={energy} maxEnergy={maxEnergy} />
           <StatReadout
             label="Power Grid"
             value={`${powerUsed}/${powerCapacity}`}

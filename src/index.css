@@ -10,6 +10,7 @@
   --hairline: #1d3a45;
   --cyan: #2dd4e8;
   --amber: #f5a623;
+  --energy-green: #39ff8f;
   --text-dim: #5c7a8a;
 }
 
@@ -53,6 +54,9 @@ body {
 }
 .text-glow-amber {
   text-shadow: 0 0 8px rgba(245, 166, 35, 0.55);
+}
+.text-glow-green {
+  text-shadow: 0 0 8px rgba(57, 255, 143, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {
